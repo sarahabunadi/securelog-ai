@@ -1,64 +1,58 @@
+
 from __future__ import annotations
 
 from pathlib import Path
 import pandas as pd
-from sklearn.ensemble import IsolationForest
 
 
-def analyze_logs(csv_path: str | Path = "data/synthetic_auth_logs.csv") -> dict[str, object]:
-    df = pd.read_csv(csv_path)
-    df["timestamp"] = pd.to_datetime(df["timestamp"])
+def load_and_evaluate(
+    events_path: str | Path = "data/auth_events.csv",
+    labels_path: str | Path = "data/auth_labels.csv",
+) -> dict[str, object]:
+    events = pd.read_csv(events_path)
+    labels = pd.read_csv(labels_path)
 
-    # 1. Rule-based: Brute Force (many failures on same user & IP)
-    failures = df[df["status"] == "FAILURE"]
-    bf_counts = (
-        failures[failures["reason"] == "INVALID_PASSWORD"]
-        .groupby(["ip", "user"])
-        .size()
-        .reset_index(name="failed_attempts")
+    ts_utc = pd.to_datetime(events["timestamp_utc"], utc=True)
+    ts_local = ts_utc.dt.tz_convert("Asia/Amman")
+    events["hour_local"] = ts_local.dt.hour
+    events["is_off_hours"] = (events["hour_local"] < 6) | (events["hour_local"] >= 21)
+
+    failed_counts = (
+        events[events["outcome"] == "FAILURE"]
+        .groupby(["account", "source_ip"])["event_id"]
+        .transform("count")
     )
-    brute_force_suspects = bf_counts[bf_counts["failed_attempts"] >= 10]
+    events["pred_attack"] = 0
+    events.loc[
+        (events["outcome"] == "FAILURE") & (failed_counts >= 5),
+        "pred_attack",
+    ] = 1
 
-    # 2. Rule-based: Credential Stuffing (single IP hitting multiple users with failures)
-    cs_counts = (
-        failures[failures["reason"] == "INVALID_CREDENTIALS"]
-        .groupby("ip")["user"]
-        .nunique()
-        .reset_index(name="targeted_users")
-    )
-    stuffing_suspects = cs_counts[cs_counts["targeted_users"] >= 3]
+    merged = events.merge(labels, on="event_id", how="inner")
 
-    # 3. ML Anomaly Detection: Isolation Forest per IP behavior
-    ip_features = (
-        df.groupby("ip")
-        .agg(
-            total_events=("status", "count"),
-            failure_rate=("status", lambda s: (s == "FAILURE").mean()),
-            unique_users=("user", "nunique"),
-        )
-        .reset_index()
-    )
-    if len(ip_features) >= 3:
-        model = IsolationForest(contamination=0.25, random_state=42)
-        preds = model.fit_predict(ip_features[["total_events", "failure_rate", "unique_users"]])
-        ip_features["anomaly"] = preds == -1
-    else:
-        ip_features["anomaly"] = False
+    tp = int(((merged["pred_attack"] == 1) & (merged["is_attack"] == 1)).sum())
+    fp = int(((merged["pred_attack"] == 1) & (merged["is_attack"] == 0)).sum())
+    fn = int(((merged["pred_attack"] == 0) & (merged["is_attack"] == 1)).sum())
+    tn = int(((merged["pred_attack"] == 0) & (merged["is_attack"] == 0)).sum())
 
     return {
-        "total_records": len(df),
-        "brute_force_pairs": len(brute_force_suspects),
-        "credential_stuffing_ips": len(stuffing_suspects),
-        "anomalous_ips": ip_features[ip_features["anomaly"]]["ip"].tolist(),
+        "total_events": len(merged),
+        "off_hours_events": int(merged["is_off_hours"].sum()),
+        "true_positives_TP": tp,
+        "false_positives_FP": fp,
+        "false_negatives_FN": fn,
+        "true_negatives_TN": tn,
     }
 
 
 def main() -> None:
-    summary = analyze_logs()
-    print("Total records:", summary["total_records"])
-    print("Brute force (IP, user) pairs:", summary["brute_force_pairs"])
-    print("Credential stuffing IPs:", summary["credential_stuffing_ips"])
-    print("Anomalous IPs (Isolation Forest):", summary["anomalous_ips"])
+    res = load_and_evaluate()
+    print("Total evaluated events:", res["total_events"])
+    print("Off-hours events (Asia/Amman):", res["off_hours_events"])
+    print("TP (caught attacks):", res["true_positives_TP"])
+    print("FP (false alarms):", res["false_positives_FP"])
+    print("FN (missed attacks):", res["false_negatives_FN"])
+    print("TN (normal events):", res["true_negatives_TN"])
 
 
 if __name__ == "__main__":
