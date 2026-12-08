@@ -301,3 +301,18 @@ def save_bundle(bundle: TrainedDetectorBundle, out_dir: str | Path) -> Path:
         encoding="utf-8",
     )
     return bundle_path
+
+
+def load_and_verify_bundle(bundle_path: str | Path, expected_features: list[str] | None = None) -> TrainedDetectorBundle:
+    path = Path(bundle_path)
+    if not path.exists() or not path.is_file():
+        raise FileNotFoundError(f"Model bundle not found: {path}")
+    loaded = joblib.load(path)
+    if not isinstance(loaded, TrainedDetectorBundle):
+        raise TypeError(f"Invalid model artifact type: {type(loaded).__name__}")
+    req_features = list(expected_features) if expected_features is not None else list(NUMERIC_FEATURE_COLS)
+    if list(loaded.feature_names) != req_features:
+        raise ValueError(
+            f"Feature schema mismatch: bundle has {loaded.feature_names}, expected {req_features}"
+        )
+    return loaded
