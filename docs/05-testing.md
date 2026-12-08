@@ -13,7 +13,7 @@
 
 ## Checkpoint & Review Record
 
-- **Tested Commit:** `566aa56` (baseline prior to adding `.github/workflows/ci.yml` and `docs/05-testing.md`; update with the final commit hash after pushing)
+- **Tested Commit:** `3c92284`
 - **Final Test Command:** `python -m pytest -q`
 - **Tests Passed:** 3 passed (`test_unit_parser_and_rules_behavior`, `test_integration_report_and_output_safety`, `test_smoke_model_schema_and_scores`)
-- **GitHub Actions Status:** Triggered on `push` / `pull_request` to `feature/first-workflow` (check the **Actions** tab in GitHub to link the green run URL)
+- **GitHub Actions Status:** Triggered on `push` / `pull_request` to `feature/first-workflow` (check the Actions tab in GitHub to link the green run URL)
