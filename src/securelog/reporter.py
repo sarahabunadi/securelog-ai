@@ -8,7 +8,7 @@ from typing import Iterable
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 import pandas as pd
 
-from src.securelog.parser import ParseError
+from src.securelog.parser import MAX_FILE_BYTES, MAX_ROWS, ParseError
 from src.securelog.rules import Alert
 
 _TEMPLATE_TEXT = """<!DOCTYPE html>
@@ -38,7 +38,7 @@ _TEMPLATE_TEXT = """<!DOCTYPE html>
 </head>
 <body>
   <h1>SecureLog AI - Baseline Alert Report</h1>
-  <p><strong>Input File:</strong> {{ input_name }}</p>
+  <p><strong>Input File:</strong> {{ input_name }} | <strong>Input Bounds:</strong> max {{ max_file_mb }} MB, max {{ max_rows }} rows</p>
 
   <div class="cards">
     <div class="card">
@@ -172,6 +172,15 @@ class ReportPaths:
     html_path: Path
 
 
+def _neutralize_csv_cell(value: object) -> object:
+    """Prevent spreadsheet formula injection when cells start with formula triggers."""
+    if not isinstance(value, str):
+        return value
+    if value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + value
+    return value
+
+
 def _build_score_bar_svg(alerts: list[Alert]) -> str:
     top = alerts[:6]
     if not top:
@@ -247,13 +256,15 @@ def write_outputs(
 
     csv_rows = [
         {
-            "account": a.account,
-            "window": a.window,
-            "detector": a.detector,
+            "account": _neutralize_csv_cell(a.account),
+            "window": _neutralize_csv_cell(a.window),
+            "detector": _neutralize_csv_cell(a.detector),
             "score": a.score,
             "raw_score": a.raw_score,
-            "reasons": " | ".join(a.reasons),
-            "observed_features": json.dumps(a.observed_features, sort_keys=True),
+            "reasons": _neutralize_csv_cell(" | ".join(a.reasons)),
+            "observed_features": _neutralize_csv_cell(
+                json.dumps(a.observed_features, sort_keys=True)
+            ),
         }
         for a in alerts
     ]
@@ -294,6 +305,8 @@ def write_outputs(
 
     html_content = template.render(
         input_name=input_name,
+        max_file_mb=round(MAX_FILE_BYTES / (1024 * 1024), 1),
+        max_rows=MAX_ROWS,
         summary={
             "valid_records": len(valid_records),
             "invalid_rows": len(err_list),
@@ -307,7 +320,6 @@ def write_outputs(
     )
     html_path.write_text(html_content, encoding="utf-8")
 
-    # Remove temporary template folder so output_dir stays clean
     if template_file.exists():
         template_file.unlink()
     if template_dir.exists():
