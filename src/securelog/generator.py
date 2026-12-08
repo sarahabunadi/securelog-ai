@@ -168,3 +168,64 @@ def main() -> None:
 if __name__ == "__main__":
     main()
     
+def generate_hand_worked_fixture(
+    output_dir: str | Path = "data",
+    seed: int = 42,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+    out_path = Path(output_dir)
+    out_path.mkdir(parents=True, exist_ok=True)
+
+    accounts = ["alice", "bob"]
+    ips = ["192.0.2.10", "198.51.100.25", "203.0.113.50"]
+    countries = ["JO", "DE", "US"]
+    base_ts = pd.Timestamp("2026-12-01T06:00:00Z")
+
+    rows_events: list[dict[str, object]] = []
+    rows_labels: list[dict[str, object]] = []
+
+    for i in range(1, 21):
+        acct = accounts[(i - 1) % 2]
+        # Make indices 5..9 a clear brute-force burst on 'alice' from 203.0.113.50
+        if 5 <= i <= 9:
+            acct = "alice"
+            ip = "203.0.113.50"
+            country = "US"
+            outcome = "FAILURE"
+            is_attack = 1
+            reason = "brute_force_burst"
+        else:
+            ip = ips[int(rng.integers(0, len(ips)))]
+            country = countries[int(rng.integers(0, len(countries)))]
+            outcome = "SUCCESS" if i % 4 != 0 else "FAILURE"
+            is_attack = 0
+            reason = "normal_activity"
+
+        ts = (base_ts + pd.Timedelta(minutes=15 * (i - 1))).isoformat()
+        eid = f"HW-{i:03d}"
+
+        rows_events.append(
+            {
+                "event_id": eid,
+                "timestamp_utc": ts,
+                "account": acct,
+                "source_ip": ip,
+                "country": country,
+                "outcome": outcome,
+            }
+        )
+        rows_labels.append(
+            {
+                "event_id": eid,
+                "is_attack": is_attack,
+                "attack_type": reason,
+            }
+        )
+
+    ev_df = pd.DataFrame(rows_events)
+    lb_df = pd.DataFrame(rows_labels)
+    ev_df.to_csv(out_path / "hand_worked_events.csv", index=False)
+    lb_df.to_csv(out_path / "hand_worked_labels.csv", index=False)
+    return ev_df, lb_df
