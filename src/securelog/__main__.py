@@ -4,44 +4,60 @@ import argparse
 from pathlib import Path
 import sys
 
-from src.securelog.parser import parse_events_csv
-from src.securelog.reporter import write_outputs
-from src.securelog.rules import detect_rule_alerts
+from .features import build_account_window_features
+from .model import evaluate_on_test, fit_isolation_forest, load_and_verify_bundle, score_windows
+from .parser import parse_events_csv
+from .reporter import write_outputs
+from .rules import detect_rule_alerts
 
 
-def run_cli(argv: list[str] | None = None) -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="python -m securelog",
-        description="Run SecureLog AI rule-only baseline and generate CSV + HTML reports.",
+        prog="securelog",
+        description="Analyze authentication logs and generate hardened CSV and HTML reports.",
     )
-    parser.add_argument("--input", required=True, help="Path to input authentication events CSV")
-    parser.add_argument("--output-dir", required=True, help="Directory for generated reports")
-    args = parser.parse_args(argv)
+    subparsers = parser.add_subparsers(dest="command")
 
-    in_path = Path(args.input)
-    if not in_path.exists() or not in_path.is_file():
-        print(f"Error: Input file is unreadable or does not exist: {in_path}", file=sys.stderr)
+    analyze_p = subparsers.add_parser("analyze", help="Run rule alerts and anomaly analysis on an events CSV.")
+    analyze_p.add_argument("--input", required=True, help="Path to input events CSV file.")
+    analyze_p.add_argument("--out", required=True, help="Directory for generated output reports.")
+    analyze_p.add_argument("--model", default="", help="Optional path to trusted model bundle (.joblib).")
+
+    parser.add_argument("--input", dest="direct_input", default="", help="Path to input events CSV file.")
+    parser.add_argument("--output-dir", dest="direct_out", default="", help="Directory for generated output reports.")
+    parser.add_argument("--model", dest="direct_model", default="", help="Optional path to trusted model bundle (.joblib).")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
+    input_path = args.input if getattr(args, "input", "") else args.direct_input
+    out_dir = args.out if getattr(args, "out", "") else args.direct_out
+    model_path = args.model if getattr(args, "model", "") else args.direct_model
+
+    if not input_path or not out_dir:
+        _build_parser().print_help()
+        return 2
+
+    src_path = Path(input_path)
+    if not src_path.exists():
+        print(f"Error: input file not found: {src_path}", file=sys.stderr)
         return 1
 
-    try:
-        valid_records, errors = parse_events_csv(in_path)
-    except Exception as exc:
-        print(f"Error: Failed to read input CSV '{in_path}': {exc}", file=sys.stderr)
-        return 1
+    records, errors = parse_events_csv(src_path)
+    alerts = detect_rule_alerts(records)
 
-    alerts = detect_rule_alerts(valid_records)
-    paths = write_outputs(
-        output_dir=args.output_dir,
-        input_name=in_path.name,
-        valid_records=valid_records,
-        errors=errors,
-        alerts=alerts,
-    )
-    print(f"Generated CSV:  {paths.csv_path}")
-    print(f"Generated HTML: {paths.html_path}")
-    print(f"Valid: {len(valid_records)} | Invalid: {len(errors)} | Alerts: {len(alerts)}")
+    if model_path:
+        bundle = load_and_verify_bundle(model_path)
+        win_df = build_account_window_features(records)
+        if not win_df.empty:
+            _ = score_windows(bundle, win_df)
+
+    paths = write_outputs(out_dir, src_path.name, records, errors, alerts)
+    print(f"Wrote CSV:  {paths.csv_path}")
+    print(f"Wrote HTML: {paths.html_path}")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(run_cli())
+    raise SystemExit(main())
